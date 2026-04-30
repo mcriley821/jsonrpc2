@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"sync"
 
 	"github.com/google/uuid"
@@ -702,6 +703,15 @@ func (c *conn) serveRequest(ctx context.Context, handler Handler, req *request, 
 	c.log(ctx, "request received", "method", req.Method(), "id", req.ID())
 
 	reply := c.replier(req.ID(), sink)
+
+	defer func() {
+		if r := recover(); r != nil {
+			c.log(ctx, "handler panic", "method", req.Method(), "id", req.ID(),
+				"panic", r, "stack", string(debug.Stack()))
+
+			_ = reply(ctx, NewError(InternalError, "Internal error", nil))
+		}
+	}()
 
 	err := handler.ServeRPC(ctx, req, reply, c)
 	if closeErr := new(ShouldCloseError); errors.As(err, &closeErr) {
