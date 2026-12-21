@@ -67,7 +67,7 @@ func pipeRespond(t *testing.T, p net.Conn, idChan chan<- any, errCh chan<- error
 
 	idChan <- req.ID
 
-	respObj := struct { //nolint:exhaustruct
+	respObj := struct { //nolint:exhaustruct,exhaustruct_v5
 		RPC    string `json:"jsonrpc"`
 		ID     any    `json:"id"`
 		Result any    `json:"result,omitzero"`

@@ -5,6 +5,9 @@ import (
 	"fmt"
 )
 
+// version is the JSON-RPC protocol version.
+const version = "2.0"
+
 type requestObj struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      any             `json:"id,omitzero"`
@@ -73,7 +76,7 @@ func newRequest(id any, method string, params any) (*request, error) {
 	}
 
 	return &request{requestObj{
-		JSONRPC: "2.0",
+		JSONRPC: version,
 		ID:      id,
 		Method:  method,
 		Params:  rawParams,

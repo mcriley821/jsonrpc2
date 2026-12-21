@@ -55,7 +55,7 @@ func TestHandle_RPCError(t *testing.T) {
 
 	jsonrpc2.Handle(mux, "test",
 		func(_ context.Context, _ jsonrpc2.Nullable[handleTestParams], _ jsonrpc2.Conn) (handleTestResult, error) {
-			return handleTestResult{}, rpcErr
+			return handleTestResult{}, rpcErr //nolint:wrapcheck
 		},
 	)
 
@@ -205,7 +205,7 @@ func TestHandle_Notification_RPCError_NoReply(t *testing.T) {
 
 	jsonrpc2.Handle(mux, "test",
 		func(_ context.Context, _ jsonrpc2.Nullable[handleTestParams], _ jsonrpc2.Conn) (handleTestResult, error) {
-			return handleTestResult{}, rpcErr
+			return handleTestResult{}, rpcErr //nolint:wrapcheck
 		},
 	)
 
@@ -256,7 +256,7 @@ func TestHandleNotification_RPCError_Discarded(t *testing.T) {
 
 	jsonrpc2.HandleNotification(mux, "test",
 		func(_ context.Context, _ jsonrpc2.Nullable[handleTestParams], _ jsonrpc2.Conn) error {
-			return rpcErr
+			return rpcErr //nolint:wrapcheck
 		})
 
 	params, err := json.Marshal(handleTestParams{Value: "hello"})

@@ -83,7 +83,7 @@ func newErrorResponse(id any, err Error) *response {
 	}
 
 	return &response{responseObj{
-		JSONRPC: "2.0",
+		JSONRPC: version,
 		ID:      id,
 		Result:  nil,
 		Error:   jerr,
@@ -92,7 +92,7 @@ func newErrorResponse(id any, err Error) *response {
 
 func newResponse(id any, result json.RawMessage) *response {
 	return &response{responseObj{
-		JSONRPC: "2.0",
+		JSONRPC: version,
 		ID:      id,
 		Result:  result,
 		Error:   nil,
