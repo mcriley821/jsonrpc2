@@ -16,7 +16,8 @@ type Stream interface {
 	// Write encodes and sends one JSON value.
 	Write(obj any) error
 
-	// Close closes the underlying transport.
+	// Close closes the underlying transport. It must unblock any pending Read,
+	// or [Conn] shutdown will not complete.
 	Close() error
 }
 
@@ -29,6 +30,8 @@ type encoderStream struct {
 var _ Stream = (*encoderStream)(nil)
 
 // NewStream creates a [Stream] over stream for newline-delimited JSON.
+// Closing stream must unblock a pending Read (not the case for e.g. [os.Stdin]),
+// otherwise [Conn.Done] never closes.
 func NewStream(stream io.ReadWriteCloser) Stream {
 	return &encoderStream{stream, json.NewDecoder(stream), json.NewEncoder(stream)}
 }
