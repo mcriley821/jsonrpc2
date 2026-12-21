@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"sync"
-	"sync/atomic"
 
 	"github.com/google/uuid"
 )
@@ -692,16 +691,22 @@ func (c *conn) handleResponses(ctx context.Context, responses []*response) {
 
 // replier returns a [Replier] bound to the request ID.
 // Notifications (id == nil) return a no-op.
-// The returned Replier returns [ErrReplied] on any call after the first.
+// The returned Replier returns [ErrReplied] once a result has been marshaled.
 func (c *conn) replier(id any, sink chan<- any) Replier {
 	if id == nil {
 		return func(context.Context, any) error { return nil }
 	}
 
-	var replied atomic.Bool
+	var (
+		mu      sync.Mutex
+		replied bool
+	)
 
 	return func(ctx context.Context, result any) error {
-		if replied.Swap(true) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if replied {
 			return ErrReplied
 		}
 
@@ -714,6 +719,8 @@ func (c *conn) replier(id any, sink chan<- any) Replier {
 		} else {
 			resp = newResponse(id, data)
 		}
+
+		replied = true
 
 		c.log(ctx, "response sent", "id", id)
 
