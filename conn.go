@@ -78,6 +78,7 @@ type conn struct {
 	logger  Logger
 
 	outgoing chan any
+	closing  chan struct{}
 	done     chan struct{}
 
 	shutdownOnce   sync.Once
@@ -120,6 +121,7 @@ func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 		handler:        o.handler,
 		logger:         o.logger,
 		outgoing:       make(chan any),
+		closing:        make(chan struct{}),
 		done:           make(chan struct{}),
 		shutdownOnce:   sync.Once{},
 		termErr:        nil,
@@ -159,7 +161,7 @@ func (c *conn) Call(ctx context.Context, method string, params any) (Response, e
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err() //nolint:wrapcheck
-	case <-c.done:
+	case <-c.closing:
 		return nil, c.termErr
 	case c.outgoing <- req:
 		c.log(ctx, "request sent", "method", method, "id", id)
@@ -194,7 +196,7 @@ func (c *conn) Batch(ctx context.Context, items ...BatchItem) ([]Response, error
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err() //nolint:wrapcheck
-	case <-c.done:
+	case <-c.closing:
 		return nil, c.termErr
 	case c.outgoing <- reqs:
 		c.log(ctx, "batch sent", "items", len(reqs))
@@ -212,7 +214,7 @@ func (c *conn) Batch(ctx context.Context, items ...BatchItem) ([]Response, error
 // Notify sends a notification. Pass nil for params to omit the field.
 func (c *conn) Notify(ctx context.Context, method string, params any) error {
 	select {
-	case <-c.done:
+	case <-c.closing:
 		return c.termErr
 	default:
 	}
@@ -225,7 +227,7 @@ func (c *conn) Notify(ctx context.Context, method string, params any) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err() //nolint:wrapcheck
-	case <-c.done:
+	case <-c.closing:
 		return c.termErr
 	case c.outgoing <- req:
 		c.log(ctx, "notification sent", "method", method)
@@ -326,7 +328,7 @@ func (c *conn) receiveResponse(ctx context.Context, respChans map[string]chan *r
 		select {
 		case <-ctx.Done():
 			return "", nil, ctx.Err() //nolint:wrapcheck
-		case <-c.done:
+		case <-c.closing:
 			return "", nil, c.termErr
 		case resp := <-ch:
 			c.log(ctx, "response received", "id", id)
@@ -360,18 +362,15 @@ func (c *conn) registerRequests(reqs map[string]chan *response) error {
 // the terminal error. It is safe to call concurrently.
 func (c *conn) shutdown(err error) {
 	c.shutdownOnce.Do(func() {
+		c.mu.Lock()
 		c.termErr = err
+		c.closed = true
+		clear(c.inflight)
+		c.mu.Unlock()
+
+		close(c.closing)
 		c.cancel()
 		c.streamCloseErr = c.stream.Close()
-
-		c.mu.Lock()
-		c.closed = true
-
-		for id := range c.inflight {
-			delete(c.inflight, id)
-		}
-
-		c.mu.Unlock()
 	})
 }
 

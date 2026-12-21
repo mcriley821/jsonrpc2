@@ -505,6 +505,36 @@ func getTestConnDefault(t *testing.T) net.Conn {
 	return p
 }
 
+func TestConn_ShutdownUnblocksCallInHandler(t *testing.T) {
+	t.Parallel()
+
+	callErr := make(chan error, 1)
+
+	conn, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(_ context.Context, _ jsonrpc2.Request, _ jsonrpc2.Replier, conn jsonrpc2.Conn) error {
+			_, err := conn.Call(context.Background(), "peer", nil) //nolint:contextcheck // must not inherit conn ctx
+			callErr <- err
+
+			return nil
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","method":"test"}`))
+	require.NoError(t, err)
+
+	var req json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&req))
+	require.NoError(t, p.Close())
+
+	select {
+	case <-time.After(time.Second):
+		require.FailNow(t, "connection did not shut down")
+	case <-conn.Done():
+	}
+
+	require.Error(t, <-callErr)
+}
+
 func TestNewConn_NoHandler(t *testing.T) {
 	t.Parallel()
 
