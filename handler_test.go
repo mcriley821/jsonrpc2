@@ -314,3 +314,23 @@ func connRespondInterleaved(t *testing.T, p net.Conn, respCh chan<- []byte, errC
 
 	respCh <- []byte(rawResp)
 }
+
+func TestConnHandler_NullIDIsRequest(t *testing.T) {
+	t.Parallel()
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, req jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			assert.IsType(t, json.RawMessage{}, req.ID())
+			assert.JSONEq(t, "null", string(req.ID().(json.RawMessage))) //nolint:forcetypeassert
+
+			return reply(ctx, "ok")
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":null,"method":"test"}`))
+	require.NoError(t, err)
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":null,"result":"ok"}`, string(raw))
+}
