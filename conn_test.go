@@ -637,14 +637,14 @@ func TestConn_Replier_DoubleReply(t *testing.T) {
 	}
 }
 
-func TestConn_BatchRequest_Handling(t *testing.T) { //nolint:funlen
+func TestConn_BatchRequest_Handling(t *testing.T) {
 	t.Parallel()
 
 	handler := func(ctx context.Context, req jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
 		return reply(ctx, req.Params())
 	}
 
-	t.Run("empty batch produces no response", func(t *testing.T) {
+	t.Run("empty batch produces InvalidRequest", func(t *testing.T) {
 		t.Parallel()
 
 		_, p := getTestConn(t, jsonrpc2.HandlerFunc(handler))
@@ -652,13 +652,9 @@ func TestConn_BatchRequest_Handling(t *testing.T) { //nolint:funlen
 		_, err := p.Write([]byte(`[]`))
 		require.NoError(t, err)
 
-		// Server silently ignores an empty batch; no bytes should arrive.
-		require.NoError(t, p.SetReadDeadline(time.Now().Add(50*time.Millisecond)))
-
-		buf := make([]byte, 1)
-		n, err := p.Read(buf)
-		assert.Zero(t, n)
-		assert.Error(t, err, "expected no response for empty batch")
+		var raw json.RawMessage
+		require.NoError(t, json.NewDecoder(p).Decode(&raw))
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}`, string(raw))
 	})
 
 	t.Run("notifications-only batch produces no response", func(t *testing.T) {
@@ -680,44 +676,27 @@ func TestConn_BatchRequest_Handling(t *testing.T) { //nolint:funlen
 		assert.Error(t, err, "expected no response for notifications-only batch")
 	})
 
-	t.Run("request in response batch closes connection", func(t *testing.T) {
+	t.Run("invalid elements produce InvalidRequest", func(t *testing.T) {
 		t.Parallel()
 
 		conn, p := getTestConn(t, jsonrpc2.HandlerFunc(handler))
 
 		_, err := p.Write([]byte(`[
-			{"jsonrpc":"2.0","id":"1","result":"ok"},
-			{"jsonrpc":"2.0","id":"2","method":"foo"}
+			1,
+			{"jsonrpc":"1.0","id":"1","method":"foo"},
+			{"jsonrpc":"2.0","id":"2","result":"ok"},
+			{"jsonrpc":"2.0","id":"3","method":"foo","params":[3]}
 		]`))
 		require.NoError(t, err)
 
-		select {
-		case <-t.Context().Done():
-			require.FailNow(t, "conn did not shut down after mixed batch")
-		case <-conn.Done():
-		}
-
-		assert.Error(t, conn.Err())
-	})
-
-	t.Run("response in request batch closes connection", func(t *testing.T) {
-		t.Parallel()
-
-		conn, p := getTestConn(t, jsonrpc2.HandlerFunc(handler))
-
-		_, err := p.Write([]byte(`[
-			{"jsonrpc":"2.0","id":"1","method":"foo"},
-			{"jsonrpc":"2.0","id":"2","result":"ok"}
-		]`))
-		require.NoError(t, err)
-
-		select {
-		case <-t.Context().Done():
-			require.FailNow(t, "conn did not shut down after mixed batch")
-		case <-conn.Done():
-		}
-
-		assert.Error(t, conn.Err())
+		var raw json.RawMessage
+		require.NoError(t, json.NewDecoder(p).Decode(&raw))
+		assert.JSONEq(t, `[
+			{"jsonrpc":"2.0","id":"3","result":[3]},
+			{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}},
+			{"jsonrpc":"2.0","id":"1","error":{"code":-32600,"message":"Invalid Request"}}
+		]`, string(raw))
+		require.NoError(t, conn.Err())
 	})
 }
 

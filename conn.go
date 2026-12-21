@@ -403,130 +403,113 @@ func (c *conn) run(ctx context.Context) {
 }
 
 // partialMessage classifies an incoming message without full deserialization.
-// Method distinguishes requests from responses.
 type partialMessage struct {
-	JSONRPC string `json:"jsonrpc"`
-	Method  string `json:"method"`
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
 }
 
-// classifyRaw detects whether raw is a batch (JSON array) and partially
-// parses each element to extract jsonrpc and method fields.
-func classifyRaw(raw json.RawMessage) ([]partialMessage, bool, error) {
-	trimmed := bytes.TrimLeft(raw, " \t\r\n")
-	isBatch := len(trimmed) > 0 && trimmed[0] == '['
-
-	var messages []partialMessage
-
-	if isBatch {
-		if err := json.Unmarshal(raw, &messages); err != nil {
-			return nil, false, fmt.Errorf("message unmarshal: %w", err)
-		}
-	} else {
-		var m partialMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
-			return nil, false, fmt.Errorf("message unmarshal: %w", err)
-		}
-
-		messages = []partialMessage{m}
-	}
-
-	return messages, isBatch, nil
+func (m *partialMessage) isResponse() bool {
+	return m.Method == "" && (m.ID != nil || m.Result != nil || m.Error != nil)
 }
 
-// validateMessages checks that every message has jsonrpc "2.0" and that a
-// batch does not mix requests and responses.
-func validateMessages(messages []partialMessage, isBatch bool) error {
-	isResponse := messages[0].Method == ""
-
-	for _, m := range messages {
-		if m.JSONRPC != version {
-			return fmt.Errorf(`unsupported jsonrpc ("2.0" != %s)`, m.JSONRPC)
-		}
-
-		if !isBatch {
-			continue
-		}
-
-		if isResponse && m.Method != "" {
-			return errors.New("invalid batch: request in response batch")
-		}
-
-		if !isResponse && m.Method == "" {
-			return errors.New("invalid batch: response in request batch")
-		}
-	}
-
-	return nil
-}
-
-// dispatchResponses unmarshals raw into responses and launches handleResponses.
-func (c *conn) dispatchResponses(ctx context.Context, raw json.RawMessage, isBatch bool) error {
-	var responses []*response
-
-	if isBatch {
-		if err := json.Unmarshal(raw, &responses); err != nil {
-			return fmt.Errorf("response unmarshal: %w", err)
-		}
-	} else {
-		r := new(response)
-		if err := json.Unmarshal(raw, r); err != nil {
-			return fmt.Errorf("response unmarshal: %w", err)
-		}
-
-		responses = []*response{r}
-	}
-
-	c.wg.Add(1)
-
-	go c.handleResponses(ctx, responses)
-
-	return nil
-}
-
-// dispatchRequests unmarshals raw into requests and launches handleRequests.
-func (c *conn) dispatchRequests(ctx context.Context, raw json.RawMessage, isBatch bool) error {
-	var requests []*request
-
-	if isBatch {
-		if err := json.Unmarshal(raw, &requests); err != nil {
-			return fmt.Errorf("request unmarshal: %w", err)
-		}
-	} else {
-		r := new(request)
-		if err := json.Unmarshal(raw, r); err != nil {
-			return fmt.Errorf("request unmarshal: %w", err)
-		}
-
-		requests = []*request{r}
-	}
-
-	c.wg.Add(1)
-
-	go c.handleRequests(ctx, requests, isBatch)
-
-	return nil
-}
-
-// dispatchRaw classifies, validates, and dispatches a single raw message.
-func (c *conn) dispatchRaw(ctx context.Context, raw json.RawMessage) error {
-	messages, isBatch, err := classifyRaw(raw)
-	if err != nil {
-		return err
-	}
-
-	if len(messages) == 0 {
+func (m *partialMessage) id() any {
+	if m.ID == nil {
 		return nil
 	}
 
-	if err := validateMessages(messages, isBatch); err != nil {
-		return err
+	return m.ID
+}
+
+// parseMessage parses a single message. It returns exactly one of a request,
+// a response, or an InvalidRequest error response to send to the peer.
+// Malformed responses yield all nil and are dropped.
+func parseMessage(raw json.RawMessage) (*request, *response, *response) {
+	var m partialMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, nil, newInvalidRequest(nil)
 	}
 
-	if messages[0].Method == "" {
-		return c.dispatchResponses(ctx, raw, isBatch)
+	if m.isResponse() {
+		resp := new(response)
+		if m.JSONRPC != version || json.Unmarshal(raw, resp) != nil {
+			return nil, nil, nil
+		}
+
+		return nil, resp, nil
 	}
 
-	return c.dispatchRequests(ctx, raw, isBatch)
+	req := new(request)
+	if m.JSONRPC != version || m.Method == "" || json.Unmarshal(raw, req) != nil {
+		return nil, nil, newInvalidRequest(m.id())
+	}
+
+	return req, nil, nil
+}
+
+func newInvalidRequest(id any) *response {
+	// Cannot fail without error data.
+	resp, _ := newErrorResponse(id, NewError(InvalidRequest, "Invalid Request", nil))
+
+	return resp
+}
+
+// splitBatch returns the elements of raw if it is a batch, or raw itself otherwise.
+func splitBatch(raw json.RawMessage) ([]json.RawMessage, bool) {
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return []json.RawMessage{raw}, false
+	}
+
+	var elems []json.RawMessage
+
+	_ = json.Unmarshal(raw, &elems) // raw is valid JSON, so an array always unmarshals
+
+	return elems, true
+}
+
+// dispatchRaw parses raw, which may be a batch, and dispatches its requests
+// and responses. Invalid requests are answered with InvalidRequest.
+func (c *conn) dispatchRaw(ctx context.Context, raw json.RawMessage) {
+	elems, isBatch := splitBatch(raw)
+
+	var (
+		requests  []*request
+		responses []*response
+		invalid   []any
+	)
+
+	for _, elem := range elems {
+		req, resp, errResp := parseMessage(elem)
+
+		switch {
+		case req != nil:
+			requests = append(requests, req)
+		case resp != nil:
+			responses = append(responses, resp)
+		case errResp != nil:
+			invalid = append(invalid, errResp)
+		}
+	}
+
+	if len(elems) == 0 {
+		invalid = append(invalid, newInvalidRequest(nil))
+		isBatch = false
+	}
+
+	if len(responses) > 0 {
+		c.wg.Add(1)
+
+		go c.handleResponses(ctx, responses)
+	}
+
+	if len(requests) > 0 || len(invalid) > 0 {
+		c.wg.Add(1)
+
+		go c.handleRequests(ctx, requests, invalid, isBatch)
+	}
 }
 
 // read dispatches incoming messages until ctx is cancelled or an error occurs.
@@ -548,11 +531,7 @@ func (c *conn) read(ctx context.Context, errChan chan<- error) {
 				return
 			}
 
-			if err := c.dispatchRaw(ctx, raw); err != nil {
-				errChan <- err
-
-				return
-			}
+			c.dispatchRaw(ctx, raw)
 		}
 	}
 }
@@ -579,9 +558,10 @@ func (c *conn) write(ctx context.Context, errChan chan<- error) {
 
 // handleRequests invokes the handler for each incoming request. Each handler runs
 // in its own goroutine tracked by c.wg so it may outlive handleRequests itself.
-// Responses are collected and sent as soon as every handler has replied, without
-// waiting for handlers to return. If a handler returns a [*ShouldCloseError], the connection is closed.
-func (c *conn) handleRequests(ctx context.Context, requests []*request, isBatch bool) {
+// Responses, plus any invalid-request errors, are collected and sent as soon as every
+// handler has replied, without waiting for handlers to return. If a handler returns a
+// [*ShouldCloseError], the connection is closed.
+func (c *conn) handleRequests(ctx context.Context, requests []*request, invalid []any, isBatch bool) {
 	defer c.wg.Done()
 
 	// Count how many requests will produce a response (non-notifications have a non-nil id).
@@ -596,28 +576,15 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, isBatch 
 	sink := make(chan any, expectedResponses)
 
 	for _, req := range requests {
-		c.wg.Go(func() {
-			c.log(ctx, "request received", "method", req.Method(), "id", req.ID())
-
-			reply := c.replier(req.ID(), sink)
-
-			err := c.handler.ServeRPC(ctx, req, reply, c)
-			if closeErr := new(ShouldCloseError); errors.As(err, &closeErr) {
-				c.shutdown(fmt.Errorf("handler error: %w", err))
-
-				return
-			}
-
-			if err != nil {
-				c.log(ctx, "handler error", "method", req.Method(), "id", req.ID(), "error", err)
-			}
-
-			// No-op if the handler already replied.
-			_ = reply(ctx, NewError(InternalError, "Internal error", nil))
-		})
+		c.wg.Go(func() { c.serveRequest(ctx, req, sink) })
 	}
 
 	out := c.collectReplies(ctx, expectedResponses, sink)
+	if out == nil {
+		return
+	}
+
+	out = append(out, invalid...)
 	if len(out) == 0 {
 		return
 	}
@@ -633,6 +600,27 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, isBatch 
 	case <-ctx.Done():
 	case c.outgoing <- msg:
 	}
+}
+
+// serveRequest invokes the handler for req, ensuring that a reply is sent to sink.
+func (c *conn) serveRequest(ctx context.Context, req *request, sink chan<- any) {
+	c.log(ctx, "request received", "method", req.Method(), "id", req.ID())
+
+	reply := c.replier(req.ID(), sink)
+
+	err := c.handler.ServeRPC(ctx, req, reply, c)
+	if closeErr := new(ShouldCloseError); errors.As(err, &closeErr) {
+		c.shutdown(fmt.Errorf("handler error: %w", err))
+
+		return
+	}
+
+	if err != nil {
+		c.log(ctx, "handler error", "method", req.Method(), "id", req.ID(), "error", err)
+	}
+
+	// No-op if the handler already replied.
+	_ = reply(ctx, NewError(InternalError, "Internal error", nil))
 }
 
 // collectReplies waits for count reply values to arrive on sink, returning them
