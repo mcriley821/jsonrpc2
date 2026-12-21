@@ -1,6 +1,7 @@
 package jsonrpc2
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -20,6 +21,7 @@ type requestObj struct {
 type Request interface {
 	// ID returns the request identifier, or nil for a notification.
 	// An explicit null id is returned as json.RawMessage("null").
+	// Numeric IDs are returned as [json.Number].
 	ID() any
 
 	// Method returns the method name.
@@ -57,7 +59,10 @@ func (r *request) MarshalJSON() ([]byte, error) {
 }
 
 func (r *request) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, &r.obj); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+
+	if err := dec.Decode(&r.obj); err != nil {
 		return fmt.Errorf("unmarshalling request: %w", err)
 	}
 

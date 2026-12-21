@@ -334,3 +334,23 @@ func TestConnHandler_NullIDIsRequest(t *testing.T) {
 	require.NoError(t, json.NewDecoder(p).Decode(&raw))
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":null,"result":"ok"}`, string(raw))
 }
+
+func TestConnHandler_NumericIDPreserved(t *testing.T) {
+	t.Parallel()
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, req jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			assert.Equal(t, json.Number("9007199254740993"), req.ID())
+
+			return reply(ctx, nil)
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":9007199254740993,"method":"test"}`))
+	require.NoError(t, err)
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+	//nolint:testifylint // JSONEq compares numbers as float64
+	assert.Equal(t, `{"jsonrpc":"2.0","id":9007199254740993,"result":null}`, string(raw))
+}
