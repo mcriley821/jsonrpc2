@@ -47,6 +47,15 @@ func TestMux_Handle_PanicOnDuplicate(t *testing.T) {
 	})
 }
 
+func TestMux_Handle_NilPanics(t *testing.T) {
+	t.Parallel()
+
+	mux := jsonrpc2.NewMux()
+
+	assert.PanicsWithValue(t, `jsonrpc2: nil handler for method "a"`, func() { mux.Handle("a", nil) })
+	assert.PanicsWithValue(t, `jsonrpc2: nil handler for method "b"`, func() { mux.HandleFunc("b", nil) })
+}
+
 func TestMux_HandleFunc(t *testing.T) {
 	t.Parallel()
 

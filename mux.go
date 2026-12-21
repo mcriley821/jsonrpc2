@@ -35,8 +35,12 @@ func NewMux() *Mux {
 	}
 }
 
-// Handle registers h for the method. Panics if already registered.
+// Handle registers h for the method. Panics if h is nil or already registered.
 func (m *Mux) Handle(method string, h Handler) {
+	if h == nil {
+		panic(fmt.Sprintf("jsonrpc2: nil handler for method %q", method))
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -47,8 +51,12 @@ func (m *Mux) Handle(method string, h Handler) {
 	m.handlers[method] = h
 }
 
-// HandleFunc registers f for the method. Panics if already registered.
+// HandleFunc registers f for the method. Panics if f is nil or already registered.
 func (m *Mux) HandleFunc(method string, f func(ctx context.Context, req Request, reply Replier, conn Conn) error) {
+	if f == nil {
+		m.Handle(method, nil)
+	}
+
 	m.Handle(method, HandlerFunc(f))
 }
 
