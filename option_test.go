@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mcriley821/jsonrpc2"
 	"github.com/stretchr/testify/assert"
@@ -147,4 +149,18 @@ func TestWithLogger_NilLogger_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() {
 		_, _ = conn.Call(t.Context(), "ping", nil)
 	})
+}
+
+func TestWithLogger_LogsUncorrelatedErrorResponse(t *testing.T) {
+	t.Parallel()
+
+	spy := &spyLogger{mu: sync.Mutex{}, entries: nil}
+	_, p := getTestConnWithLogger(t, assertNotCalledHandler(t), spy)
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}`))
+	require.NoError(t, err)
+
+	assert.Eventually(t, func() bool {
+		return slices.Contains(spy.messages(), "uncorrelated error response")
+	}, time.Second, 10*time.Millisecond)
 }
