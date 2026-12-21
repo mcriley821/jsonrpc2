@@ -102,6 +102,10 @@ var _ Conn = (*conn)(nil)
 // Use [WithHandler] to dispatch incoming requests; without it, requests receive
 // a [MethodNotFound] error response and notifications are silently ignored.
 // Use [Conn.Done] to wait for shutdown.
+//
+// Each incoming message is handled in its own goroutine, so handlers run
+// concurrently and may run out of order, including for notifications.
+// Handlers that require ordering must synchronize themselves.
 func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 	//nolint:gosec,nolintlint // G118: cancel stored in conn struct, called during shutdown
 	ctx, cancel := context.WithCancel(ctx)
