@@ -19,6 +19,7 @@ type requestObj struct {
 // Notifications have a nil ID.
 type Request interface {
 	// ID returns the request identifier, or nil for a notification.
+	// An explicit null id is returned as json.RawMessage("null").
 	ID() any
 
 	// Method returns the method name.
@@ -58,6 +59,16 @@ func (r *request) MarshalJSON() ([]byte, error) {
 func (r *request) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &r.obj); err != nil {
 		return fmt.Errorf("unmarshalling request: %w", err)
+	}
+
+	if r.obj.ID == nil {
+		var probe struct {
+			ID json.RawMessage `json:"id"`
+		}
+
+		if json.Unmarshal(data, &probe) == nil && probe.ID != nil {
+			r.obj.ID = probe.ID
+		}
 	}
 
 	return nil
