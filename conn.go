@@ -436,7 +436,7 @@ func validateMessages(messages []partialMessage, isBatch bool) error {
 	isResponse := messages[0].Method == ""
 
 	for _, m := range messages {
-		if m.JSONRPC != "2.0" {
+		if m.JSONRPC != version {
 			return fmt.Errorf(`unsupported jsonrpc ("2.0" != %s)`, m.JSONRPC)
 		}
 
