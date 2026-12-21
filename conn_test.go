@@ -940,6 +940,39 @@ func TestConn_Batch_Notifications(t *testing.T) {
 	}
 }
 
+func TestConn_Replier_UnmarshalableErrorData(t *testing.T) {
+	t.Parallel()
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, req jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			if req.Method() == "bad" {
+				return reply(ctx, jsonrpc2.NewError(jsonrpc2.InternalError, "bad", func() {}))
+			}
+
+			return reply(ctx, "ok")
+		},
+	))
+
+	require.NoError(t, p.SetReadDeadline(time.Now().Add(time.Second)))
+
+	dec := json.NewDecoder(p)
+
+	for _, tc := range []struct{ req, resp string }{
+		{
+			`{"jsonrpc":"2.0","id":"1","method":"bad"}`,
+			`{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"Internal error"}}`,
+		},
+		{`{"jsonrpc":"2.0","id":"2","method":"good"}`, `{"jsonrpc":"2.0","id":"2","result":"ok"}`},
+	} {
+		_, err := p.Write([]byte(tc.req))
+		require.NoError(t, err)
+
+		var raw json.RawMessage
+		require.NoError(t, dec.Decode(&raw))
+		assert.JSONEq(t, tc.resp, string(raw))
+	}
+}
+
 func TestConn_Batch_Mixed(t *testing.T) { //nolint:funlen
 	t.Parallel()
 
