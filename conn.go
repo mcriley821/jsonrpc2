@@ -645,13 +645,18 @@ func (c *conn) collectReplies(ctx context.Context, count int, sink <-chan any) [
 
 // handleResponses routes an incoming responses to the waiting [Conn.Call]
 // or [Conn.Batch] goroutine.
-// Unknown IDs and non-string IDs are silently dropped.
+// Unknown IDs and non-string IDs are dropped; uncorrelated error responses are logged.
 func (c *conn) handleResponses(ctx context.Context, responses []*response) {
 	defer c.wg.Done()
 
 	for _, resp := range responses {
 		id, ok := resp.ID().(string)
 		if !ok {
+			if resp.Failed() {
+				c.log(ctx, "uncorrelated error response", "id", resp.ID(),
+					"code", resp.Error().Code(), "message", resp.Error().Message())
+			}
+
 			continue
 		}
 
