@@ -581,7 +581,7 @@ func (c *conn) write(ctx context.Context, errChan chan<- error) {
 // handleRequests invokes the handler for each incoming request. Each handler runs
 // in its own goroutine tracked by c.wg so it may outlive handleRequests itself.
 // Responses are collected and sent as soon as every handler has replied, without
-// waiting for handlers to return. If a handler returns an error, the connection is closed.
+// waiting for handlers to return. If a handler returns a [*ShouldCloseError], the connection is closed.
 func (c *conn) handleRequests(ctx context.Context, requests []*request, isBatch bool) {
 	defer c.wg.Done()
 
@@ -602,10 +602,15 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, isBatch 
 
 			reply := c.replier(req.ID(), sink)
 
-			if err := c.handler.ServeRPC(ctx, req, reply, c); err != nil {
+			err := c.handler.ServeRPC(ctx, req, reply, c)
+			if closeErr := new(ShouldCloseError); errors.As(err, &closeErr) {
 				c.shutdown(fmt.Errorf("handler error: %w", err))
 
 				return
+			}
+
+			if err != nil {
+				c.log(ctx, "handler error", "method", req.Method(), "id", req.ID(), "error", err)
 			}
 
 			// No-op if the handler already replied.

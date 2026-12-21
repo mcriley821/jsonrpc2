@@ -14,6 +14,20 @@ var (
 	ErrReplied = errors.New("reply already sent")
 )
 
+// ShouldCloseError wraps an error returned by a [Handler] to shut down the
+// connection. Any other handler error is replied to the peer as [InternalError].
+type ShouldCloseError struct {
+	Err error
+}
+
+func (e *ShouldCloseError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *ShouldCloseError) Unwrap() error {
+	return e.Err
+}
+
 // ErrorCode is an error code. Standard codes are in the range [-32768, -32000];
 // application-defined codes should be outside this range.
 type ErrorCode = int
