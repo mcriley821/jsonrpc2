@@ -84,7 +84,7 @@ func TestConnHandler_ErrorCloses(t *testing.T) {
 			assert.Equal(t, "test", req.Method())
 			assert.Equal(t, json.RawMessage(nil), req.Params())
 
-			return errors.New("test error")
+			return &jsonrpc2.ShouldCloseError{Err: errors.New("test error")}
 		},
 	))
 
@@ -101,6 +101,24 @@ func TestConnHandler_ErrorCloses(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "test error")
 	}
+}
+
+func TestConnHandler_ErrorRepliesInternalError(t *testing.T) {
+	t.Parallel()
+
+	conn, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(_ context.Context, _ jsonrpc2.Request, _ jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			return errors.New("test error")
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"test"}`))
+	require.NoError(t, err)
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"Internal error"}}`, string(raw))
+	require.NoError(t, conn.Err())
 }
 
 func TestConnHandler_ValidReply(t *testing.T) {
