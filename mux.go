@@ -119,9 +119,7 @@ func Handle[P, R any](m *Mux, method string, f func(ctx context.Context, params 
 
 		result, fErr := f(ctx, np, conn)
 		if fErr != nil {
-			var rpcErr Error
-
-			if errors.As(fErr, &rpcErr) {
+			if rpcErr, ok := errors.AsType[Error](fErr); ok {
 				if !isNotif {
 					return reply(ctx, rpcErr)
 				}
@@ -165,9 +163,7 @@ func HandleNotification[P any](
 		}
 
 		if fErr := f(ctx, np, conn); fErr != nil {
-			var rpcErr Error
-
-			if !errors.As(fErr, &rpcErr) {
+			if _, ok := errors.AsType[Error](fErr); !ok {
 				return fErr
 			}
 		}
