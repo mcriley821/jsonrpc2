@@ -1,8 +1,10 @@
 package jsonrpc2_test
 
 import (
+	"bytes"
 	"io"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/mcriley821/jsonrpc2"
@@ -125,4 +127,25 @@ func TestStream_Close(t *testing.T) {
 
 	require.NoError(t, stream.Close())
 	assert.True(t, s.closed)
+}
+
+type bufferCloser struct{ *bytes.Buffer }
+
+func (bufferCloser) Close() error { return nil }
+
+func TestStream_MaxMessageSize(t *testing.T) {
+	t.Parallel()
+
+	small := `{"k":"v"}` + "\n"
+	buf := bytes.NewBufferString(strings.Repeat(small, 10) + `{"k":"` + strings.Repeat("x", 32) + `"}`)
+	stream := jsonrpc2.NewStream(bufferCloser{buf}, jsonrpc2.WithMaxMessageSize(int64(len(small))))
+
+	for range 10 {
+		var v map[string]string
+		require.NoError(t, stream.Read(&v))
+		assert.Equal(t, "v", v["k"])
+	}
+
+	var v any
+	require.ErrorIs(t, stream.Read(&v), jsonrpc2.ErrMessageTooLarge)
 }
