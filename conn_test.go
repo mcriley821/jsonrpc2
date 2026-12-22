@@ -1183,3 +1183,24 @@ func TestConn_Batch_Concurrent(t *testing.T) { //nolint:cyclop,funlen
 	default:
 	}
 }
+
+func TestConn_Replier_MarshalErrorAllowsRetry(t *testing.T) {
+	t.Parallel()
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, _ jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			require.Error(t, reply(ctx, make(chan int)))
+
+			return reply(ctx, jsonrpc2.NewError(jsonrpc2.InternalError, "fallback", nil))
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"test"}`))
+	require.NoError(t, err)
+
+	require.NoError(t, p.SetReadDeadline(time.Now().Add(time.Second)))
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"fallback"}}`, string(raw))
+}
