@@ -179,6 +179,23 @@ func TestConnHandler_ErrorReply(t *testing.T) {
 	}
 }
 
+func TestConnHandler_NoReplySendsInternalError(t *testing.T) {
+	t.Parallel()
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(_ context.Context, _ jsonrpc2.Request, _ jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			return nil
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"test"}`))
+	require.NoError(t, err)
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"Internal error"}}`, string(raw))
+}
+
 func TestConnHandler_Notification(t *testing.T) {
 	t.Parallel()
 

@@ -6,7 +6,8 @@ import "context"
 type Handler interface {
 	// ServeRPC handles a request. Use reply to send the response and conn for
 	// outbound calls from within the handler. Returning an error will shutdown
-	// the connection.
+	// the connection. If ServeRPC returns nil without replying to a request,
+	// [InternalError] is replied.
 	ServeRPC(ctx context.Context, req Request, reply Replier, conn Conn) error
 }
 

@@ -143,12 +143,16 @@ func Handle[P, R any](m *Mux, method string, f func(ctx context.Context, params 
 // HandleNotification registers a typed notification handler for method on m.
 // Unmarshal errors and [Error] returns are silently discarded.
 //
-// If the peer sends a regular request (non-nil ID) to this method, no reply is
-// ever sent. The remote peer will never receive a response.
+// If the peer sends a regular request (non-nil ID) to this method, f is not
+// called and [InvalidRequest] is replied.
 func HandleNotification[P any](
 	m *Mux, method string, f func(ctx context.Context, params Nullable[P], conn Conn) error,
 ) {
-	m.HandleFunc(method, func(ctx context.Context, req Request, _ Replier, conn Conn) error {
+	m.HandleFunc(method, func(ctx context.Context, req Request, reply Replier, conn Conn) error {
+		if req.ID() != nil {
+			return reply(ctx, NewError(InvalidRequest, "expected a notification", nil))
+		}
+
 		var np Nullable[P]
 
 		raw := req.Params()

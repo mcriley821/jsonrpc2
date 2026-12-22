@@ -600,9 +600,16 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, isBatch 
 		c.wg.Go(func() {
 			c.log(ctx, "request received", "method", req.Method(), "id", req.ID())
 
-			if err := c.handler.ServeRPC(ctx, req, c.replier(req.ID(), sink), c); err != nil {
+			reply := c.replier(req.ID(), sink)
+
+			if err := c.handler.ServeRPC(ctx, req, reply, c); err != nil {
 				c.shutdown(fmt.Errorf("handler error: %w", err))
+
+				return
 			}
+
+			// No-op if the handler already replied.
+			_ = reply(ctx, NewError(InternalError, "Internal error", nil))
 		})
 	}
 
