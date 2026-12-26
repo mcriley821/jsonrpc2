@@ -598,6 +598,30 @@ func TestNewConn_CallsWithinHandler(t *testing.T) {
 	}
 }
 
+func TestConn_Replier_CanceledContextStillReplies(t *testing.T) {
+	t.Parallel()
+
+	for range 20 {
+		_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+			func(ctx context.Context, _ jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+
+				return reply(canceled, "ok")
+			},
+		))
+
+		_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"test"}`))
+		require.NoError(t, err)
+
+		require.NoError(t, p.SetReadDeadline(time.Now().Add(time.Second)))
+
+		var raw json.RawMessage
+		require.NoError(t, json.NewDecoder(p).Decode(&raw))
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":"1","result":"ok"}`, string(raw))
+	}
+}
+
 func TestConn_Replier_DoubleReply(t *testing.T) {
 	t.Parallel()
 

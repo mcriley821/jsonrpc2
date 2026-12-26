@@ -731,13 +731,9 @@ func (c *conn) replier(id any, sink chan<- any) Replier {
 
 		c.log(ctx, "response sent", "id", id)
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-c.done:
-			return ErrClosed
-		case sink <- resp:
-			return nil
-		}
+		// sink has capacity for every reply, so this never blocks.
+		sink <- resp
+
+		return nil
 	}
 }
