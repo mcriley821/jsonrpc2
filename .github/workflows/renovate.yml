@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
+  push:
+    branches: [master]
+  issues:
+    types: [edited]
+  # Unlike pull_request, this also runs on PRs with merge conflicts.
+  pull_request_target:
+    types: [edited]
 
 permissions: {}
 
@@ -11,6 +18,18 @@ jobs:
   renovate:
     name: Renovate
     runs-on: ubuntu-latest
+    if: >-
+      (github.event_name != 'issues' && github.event_name != 'pull_request_target') ||
+      (github.event_name == 'issues' &&
+        github.event.issue.title == 'Dependency Dashboard' &&
+        github.event.issue.user.login == github.repository_owner &&
+        contains(github.event.issue.body, '- [x] <!-- ')) ||
+      (github.event_name == 'pull_request_target' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.event.pull_request.head.ref, 'renovate/') &&
+        contains(github.event.pull_request.body, '- [x] <!-- rebase-check -->'))
+    concurrency:
+      group: renovate
     steps:
       - uses: renovatebot/github-action@v48.0.4
         with:
