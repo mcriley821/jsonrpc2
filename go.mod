@@ -1,6 +1,8 @@
 module github.com/mcriley821/jsonrpc2
 
-go 1.27.5
+go 1.25.0
+
+toolchain go1.27.5
 
 require (
 	github.com/google/uuid v1.6.0

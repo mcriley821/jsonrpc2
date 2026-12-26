@@ -19,6 +19,9 @@ jobs:
       - name: Test with coverage
         run: go test -timeout 2s -race -coverprofile=coverage.txt ./...
 
+      - name: Test with minimum Go version
+        run: GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod) go test -timeout 2s -race ./...
+
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5
         with:
