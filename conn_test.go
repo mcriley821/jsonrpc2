@@ -274,6 +274,126 @@ func TestConn_CloseInHandler(t *testing.T) {
 	}
 }
 
+func TestConn_Shutdown_DrainsHandlers(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	started := make(chan struct{})
+
+	conn, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, req jsonrpc2.Request, reply jsonrpc2.Replier, conn jsonrpc2.Conn) error {
+			assert.Equal(t, "slow", req.Method())
+			close(started)
+			<-release
+
+			if err := conn.Notify(ctx, "working", nil); err != nil {
+				return err //nolint:wrapcheck
+			}
+
+			return reply(ctx, "ok")
+		},
+	))
+
+	require.NoError(t, p.SetDeadline(time.Now().Add(5*time.Second)))
+
+	dec := json.NewDecoder(p)
+	expect := func(want string) {
+		var raw json.RawMessage
+
+		require.NoError(t, dec.Decode(&raw))
+		assert.JSONEq(t, want, string(raw))
+	}
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"slow"}`))
+	require.NoError(t, err)
+	<-started
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, conn.Shutdown(canceled), context.Canceled)
+
+	_, err = p.Write([]byte(`{"jsonrpc":"2.0","method":"late"}{"jsonrpc":"2.0","id":"2","method":"late"}`))
+	require.NoError(t, err)
+	expect(`{"jsonrpc":"2.0","id":"2","error":{"code":-32000,"message":"shutting down"}}`)
+
+	shutdownErr := make(chan error, 1)
+
+	go func() { shutdownErr <- conn.Shutdown(t.Context()) }()
+
+	close(release)
+	expect(`{"jsonrpc":"2.0","method":"working"}`)
+
+	select {
+	case <-time.After(50 * time.Millisecond):
+	case err := <-shutdownErr:
+		require.FailNow(t, "Shutdown returned before the reply was written", "err: %v", err)
+	}
+
+	expect(`{"jsonrpc":"2.0","id":"1","result":"ok"}`)
+	require.NoError(t, <-shutdownErr)
+	<-conn.Done()
+	require.ErrorIs(t, conn.Err(), jsonrpc2.ErrClosed)
+	require.ErrorIs(t, conn.Shutdown(t.Context()), jsonrpc2.ErrClosed)
+}
+
+func TestConn_Shutdown_WaitsForCall(t *testing.T) {
+	t.Parallel()
+
+	conn, p := getTestConn(t, assertNotCalledHandler(t))
+	callErr := make(chan error, 1)
+
+	go func() {
+		_, err := conn.Call(t.Context(), "peer", nil)
+		callErr <- err
+	}()
+
+	var req struct {
+		ID string `json:"id"`
+	}
+
+	require.NoError(t, json.NewDecoder(p).Decode(&req))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+
+	require.ErrorIs(t, conn.Shutdown(ctx), context.DeadlineExceeded)
+
+	shutdownErr := make(chan error, 1)
+
+	go func() { shutdownErr <- conn.Shutdown(t.Context()) }()
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"` + req.ID + `","result":"ok"}`))
+	require.NoError(t, err)
+	require.NoError(t, <-callErr)
+	require.NoError(t, <-shutdownErr)
+}
+
+func TestConn_Shutdown_ClosedWhileDraining(t *testing.T) {
+	t.Parallel()
+
+	conn, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, _ jsonrpc2.Request, _ jsonrpc2.Replier, conn jsonrpc2.Conn) error {
+			err := conn.Notify(ctx, "started", nil)
+			<-ctx.Done()
+
+			return err //nolint:wrapcheck
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","method":"test"}`))
+	require.NoError(t, err)
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+
+	shutdownErr := make(chan error, 1)
+
+	go func() { shutdownErr <- conn.Shutdown(t.Context()) }()
+
+	require.NoError(t, conn.Close(t.Context()))
+	require.ErrorIs(t, <-shutdownErr, jsonrpc2.ErrClosed)
+}
+
 func TestConn_Err_NilBeforeClose(t *testing.T) {
 	t.Parallel()
 
