@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.1.0](https://github.com/mcriley821/jsonrpc2/compare/v1.0.1...v1.1.0) (2026-12-26)
+
+
+### Features
+
+* add Conn.Shutdown to drain handlers before closing ([#82](https://github.com/mcriley821/jsonrpc2/issues/82)) ([7f5548d](https://github.com/mcriley821/jsonrpc2/commit/7f5548daf6275f12d5c47f38cd5d1244fef8e7d5)), refs [#81](https://github.com/mcriley821/jsonrpc2/issues/81)
+* add WithMaxMessageSize stream option ([#71](https://github.com/mcriley821/jsonrpc2/issues/71)) ([ec8ffa8](https://github.com/mcriley821/jsonrpc2/commit/ec8ffa84366ef09525314f521dffdfb8e6fda127)), refs [#54](https://github.com/mcriley821/jsonrpc2/issues/54)
+* reply InternalError on handler errors; add ShouldCloseError to close ([#69](https://github.com/mcriley821/jsonrpc2/issues/69)) ([a898f3d](https://github.com/mcriley821/jsonrpc2/commit/a898f3d01a4457ff55b8ef0e366873767874d1bc)), refs [#52](https://github.com/mcriley821/jsonrpc2/issues/52)
+
+
+### Bug Fixes
+
+* log error responses that cannot be correlated to a request ([#74](https://github.com/mcriley821/jsonrpc2/issues/74)) ([ba07dfd](https://github.com/mcriley821/jsonrpc2/commit/ba07dfd40264192d6e32da6640c3333bcb009737)), refs [#57](https://github.com/mcriley821/jsonrpc2/issues/57)
+* make Close non-blocking so it can be called from handlers ([9084574](https://github.com/mcriley821/jsonrpc2/commit/908457439c8ce387fadbe8570d1169e0ecc5a693))
+* marshal Error.Data in the replier so failures don't close the connection ([#68](https://github.com/mcriley821/jsonrpc2/issues/68)) ([a6ab2a7](https://github.com/mcriley821/jsonrpc2/commit/a6ab2a7ad3106ea8b607ce0d50bff22c88e4611d)), refs [#51](https://github.com/mcriley821/jsonrpc2/issues/51)
+* never drop a reply when the replier ctx is done ([#65](https://github.com/mcriley821/jsonrpc2/issues/65)) ([78915a5](https://github.com/mcriley821/jsonrpc2/commit/78915a518374db3cca0a2d6cdf0ce39c75fae532)), refs [#48](https://github.com/mcriley821/jsonrpc2/issues/48)
+* only mark a reply as sent after it marshals successfully ([#66](https://github.com/mcriley821/jsonrpc2/issues/66)) ([15f08b8](https://github.com/mcriley821/jsonrpc2/commit/15f08b885e8b8391293ae897b075b15aa0603265)), refs [#49](https://github.com/mcriley821/jsonrpc2/issues/49)
+* panic when registering a nil handler on Mux ([#77](https://github.com/mcriley821/jsonrpc2/issues/77)) ([0c9c448](https://github.com/mcriley821/jsonrpc2/commit/0c9c4487cb4a20701c246d4f7e5828b624b48fbd)), refs [#61](https://github.com/mcriley821/jsonrpc2/issues/61)
+* preserve numeric request IDs exactly using json.Number ([#72](https://github.com/mcriley821/jsonrpc2/issues/72)) ([2dd3547](https://github.com/mcriley821/jsonrpc2/commit/2dd3547a8d7b6c69a32fd6828b64e39c589a3a35)), refs [#55](https://github.com/mcriley821/jsonrpc2/issues/55)
+* reply InternalError when a handler returns without replying ([#70](https://github.com/mcriley821/jsonrpc2/issues/70)) ([b475a05](https://github.com/mcriley821/jsonrpc2/commit/b475a0597b076296181875c4fac29b3a60759a81)), refs [#53](https://github.com/mcriley821/jsonrpc2/issues/53)
+* reply with InvalidRequest to malformed messages instead of closing ([#67](https://github.com/mcriley821/jsonrpc2/issues/67)) ([f82d30c](https://github.com/mcriley821/jsonrpc2/commit/f82d30cbb81b0837f14894322fee38017ac8a449)), refs [#50](https://github.com/mcriley821/jsonrpc2/issues/50)
+* treat requests with an explicit null id as requests, not notifications ([#73](https://github.com/mcriley821/jsonrpc2/issues/73)) ([a877edb](https://github.com/mcriley821/jsonrpc2/commit/a877edbdf1d4c4144bc7694f0ec1b9de2c501c29)), refs [#56](https://github.com/mcriley821/jsonrpc2/issues/56)
+* unblock Call/Notify/Batch on shutdown instead of waiting for done ([9084574](https://github.com/mcriley821/jsonrpc2/commit/908457439c8ce387fadbe8570d1169e0ecc5a693))
+
 ## [1.0.1](https://github.com/mcriley821/jsonrpc2/compare/v1.0.0...v1.0.1) (2026-04-29)
 
 
