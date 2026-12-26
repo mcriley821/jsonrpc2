@@ -36,7 +36,7 @@ func newBlockingWriteConn(t *testing.T) *blockingWriteConn {
 
 	return &blockingWriteConn{
 		Conn:        c1,
-		writeCalled: make(chan struct{}),
+		writeCalled: make(chan struct{}, 1),
 		release:     make(chan struct{}),
 	}
 }
