@@ -792,6 +792,61 @@ func TestConn_Replier_CanceledContextStillReplies(t *testing.T) {
 	}
 }
 
+func TestConn_HandlerPanic_RequestRepliesInternalError(t *testing.T) {
+	t.Parallel()
+
+	handler := func(_ context.Context, _ jsonrpc2.Request, _ jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+		panic("boom")
+	}
+
+	conn, p := getTestConn(t, jsonrpc2.HandlerFunc(handler))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":"panic-1","method":"test","params":null}`))
+	require.NoError(t, err)
+
+	var resp map[string]any
+	require.NoError(t, json.NewDecoder(p).Decode(&resp))
+
+	assert.Equal(t, "panic-1", resp["id"])
+	require.Contains(t, resp, "error")
+
+	errObj, ok := resp["error"].(map[string]any)
+	require.True(t, ok, "expected error object")
+	assert.InDelta(t, float64(jsonrpc2.InternalError), errObj["code"], 0)
+
+	// Connection should still be alive after the panic.
+	select {
+	case <-conn.Done():
+		require.FailNow(t, "connection should remain open after handler panic")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestConn_HandlerPanic_NotificationDropped(t *testing.T) {
+	t.Parallel()
+
+	handler := func(ctx context.Context, req jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+		if req.ID() == nil {
+			panic("boom")
+		}
+
+		return reply(ctx, "ok")
+	}
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(handler))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","method":"test"}`))
+	require.NoError(t, err)
+
+	_, err = p.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"test"}`))
+	require.NoError(t, err)
+
+	var resp map[string]any
+	require.NoError(t, json.NewDecoder(p).Decode(&resp))
+	assert.Equal(t, "1", resp["id"])
+	assert.Equal(t, "ok", resp["result"])
+}
+
 func TestConn_Replier_DoubleReply(t *testing.T) {
 	t.Parallel()
 
