@@ -3,7 +3,8 @@
   "extends": [
     "config:recommended",
     ":semanticCommitTypeAll(chore)",
-    "group:allNonMajor"
+    "group:allNonMajor",
+    ":prHourlyLimitNone"
   ],
   "postUpdateOptions": ["gomodTidy"]
 }
