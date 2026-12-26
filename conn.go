@@ -30,8 +30,9 @@ type Conn interface {
 	// connection is closed, or any item fails to marshal.
 	Batch(ctx context.Context, items ...BatchItem) ([]Response, error)
 
-	// Close gracefully shuts down the connection and waits for shutdown to complete.
-	// Safe to call multiple times. Returns an error if ctx expires before shutdown finishes.
+	// Close shuts down the connection and returns the error from closing the stream.
+	// It does not wait for handlers to return; use [Conn.Done] for that.
+	// Safe to call multiple times, including from a handler. ctx is unused.
 	Close(ctx context.Context) error
 
 	// Done returns a channel that closes when the connection has fully shut down.
@@ -236,17 +237,11 @@ func (c *conn) Notify(ctx context.Context, method string, params any) error {
 	}
 }
 
-// Close gracefully shuts down the connection. It waits for all goroutines to exit
-// and returns any error from closing the underlying stream, or ctx.Err() if ctx expires first.
-func (c *conn) Close(ctx context.Context) error {
+// Close shuts down the connection without waiting for handlers to return.
+func (c *conn) Close(_ context.Context) error {
 	c.shutdown(ErrClosed)
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck
-	case <-c.done:
-		return c.streamCloseErr
-	}
+	return c.streamCloseErr
 }
 
 // Done returns a channel that closes when the connection has fully shut down.

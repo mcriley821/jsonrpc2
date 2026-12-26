@@ -254,6 +254,26 @@ func TestConn_Close(t *testing.T) {
 	require.NoError(t, conn.Close(t.Context()))
 }
 
+func TestConn_CloseInHandler(t *testing.T) {
+	t.Parallel()
+
+	conn, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(_ context.Context, _ jsonrpc2.Request, _ jsonrpc2.Replier, conn jsonrpc2.Conn) error {
+			return conn.Close(context.Background()) //nolint:contextcheck // must not inherit conn ctx
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","method":"test"}`))
+	require.NoError(t, err)
+
+	select {
+	case <-time.After(time.Second):
+		require.FailNow(t, "connection did not shut down")
+	case <-conn.Done():
+		require.ErrorIs(t, conn.Err(), jsonrpc2.ErrClosed)
+	}
+}
+
 func TestConn_Err_NilBeforeClose(t *testing.T) {
 	t.Parallel()
 
