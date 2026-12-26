@@ -87,6 +87,7 @@ type conn struct {
 	stream  Stream
 	handler Handler
 	logger  Logger
+	slots   chan struct{} // nil if concurrency is unlimited
 
 	outgoing chan any
 	flush    chan struct{}
@@ -124,6 +125,7 @@ var _ Conn = (*conn)(nil)
 // Each incoming message is handled in its own goroutine, so handlers run
 // concurrently and may run out of order, including for notifications.
 // Handlers that require ordering must synchronize themselves.
+// Use [WithConcurrency] to limit how many run at once.
 func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 	//nolint:gosec,nolintlint // G118: cancel stored in conn struct, called during shutdown
 	ctx, cancel := context.WithCancel(ctx)
@@ -133,11 +135,17 @@ func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 		opt(&o)
 	}
 
+	var slots chan struct{}
+	if o.concurrency > 0 {
+		slots = make(chan struct{}, o.concurrency)
+	}
+
 	c := &conn{
 		cancel:         cancel,
 		stream:         stream,
 		handler:        o.handler,
 		logger:         o.logger,
+		slots:          slots,
 		outgoing:       make(chan any),
 		flush:          make(chan struct{}),
 		drained:        make(chan struct{}),
@@ -336,19 +344,40 @@ func (c *conn) addActive(n int) {
 	}
 }
 
-// acquireHandler returns the handler for a message of n requests and a release
-// func to call n+1 times: once per handler, and once when the replies are sent.
-func (c *conn) acquireHandler(n int) (Handler, func()) {
+// acquireHandler returns the handler for a message of n requests, its slots, and a
+// release func to call n+1 times: once per handler, and once when the replies are sent.
+func (c *conn) acquireHandler(n int) (Handler, chan struct{}, func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.draining {
-		return HandlerFunc(rejectShuttingDown), func() {}
+		return HandlerFunc(rejectShuttingDown), nil, func() {}
 	}
 
 	c.active += n + 1
 
-	return c.handler, func() { c.addActive(-1) }
+	return c.handler, c.slots, func() { c.addActive(-1) }
+}
+
+// acquireSlot waits for a free slot. It returns false if ctx is cancelled.
+func acquireSlot(ctx context.Context, slots chan<- struct{}) bool {
+	if slots == nil {
+		return true
+	}
+
+	select {
+	case <-ctx.Done():
+		return false
+	case slots <- struct{}{}:
+		// Both cases may have been ready. The slot isn't needed once ctx is cancelled.
+		return ctx.Err() == nil
+	}
+}
+
+func releaseSlot(slots <-chan struct{}) {
+	if slots != nil {
+		<-slots
+	}
 }
 
 func rejectShuttingDown(ctx context.Context, _ Request, reply Replier, _ Conn) error {
@@ -653,7 +682,7 @@ func (c *conn) write(ctx context.Context, errChan chan<- error) {
 func (c *conn) handleRequests(ctx context.Context, requests []*request, invalid []any, isBatch bool) {
 	defer c.wg.Done()
 
-	handler, release := c.acquireHandler(len(requests))
+	handler, slots, release := c.acquireHandler(len(requests))
 	defer release()
 
 	// Count how many requests will produce a response (non-notifications have a non-nil id).
@@ -668,8 +697,13 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, invalid 
 	sink := make(chan any, expectedResponses)
 
 	for _, req := range requests {
+		if !acquireSlot(ctx, slots) {
+			return
+		}
+
 		c.wg.Go(func() {
 			defer release()
+			defer releaseSlot(slots)
 
 			c.serveRequest(ctx, handler, req, sink)
 		})
