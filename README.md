@@ -12,6 +12,8 @@ A Go library implementing [JSON-RPC 2.0](https://www.jsonrpc.org/specification) 
 go get github.com/mcriley821/jsonrpc2
 ```
 
+See [UPGRADING.md](./UPGRADING.md) for changes to be aware of between versions.
+
 ## Overview
 
 | Concept   | Description                                                                                            |
