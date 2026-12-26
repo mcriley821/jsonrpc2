@@ -71,23 +71,23 @@ func (r *response) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func newErrorResponse(id any, err Error) *response {
-	jerr, ok := err.(*rpcError)
+func newErrorResponse(id any, err Error) (*response, error) {
+	data := err.Data()
+	if data != nil {
+		raw, mErr := json.Marshal(data)
+		if mErr != nil {
+			return nil, fmt.Errorf("marshalling error data: %w", mErr)
+		}
 
-	if !ok {
-		jerr = &rpcError{errObj{
-			Code:    err.Code(),
-			Message: err.Message(),
-			Data:    err.Data(),
-		}}
+		data = json.RawMessage(raw)
 	}
 
 	return &response{responseObj{
 		JSONRPC: version,
 		ID:      id,
 		Result:  nil,
-		Error:   jerr,
-	}}
+		Error:   &rpcError{errObj{Code: err.Code(), Message: err.Message(), Data: data}},
+	}}, nil
 }
 
 func newResponse(id any, result json.RawMessage) *response {

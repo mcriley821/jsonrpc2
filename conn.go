@@ -710,14 +710,21 @@ func (c *conn) replier(id any, sink chan<- any) Replier {
 			return ErrReplied
 		}
 
-		var resp *response
+		var (
+			resp *response
+			err  error
+		)
 
 		if jerr, ok := result.(Error); ok {
-			resp = newErrorResponse(id, jerr)
-		} else if data, err := json.Marshal(&result); err != nil {
-			return fmt.Errorf("marshalling result: %w", err)
+			resp, err = newErrorResponse(id, jerr)
+		} else if data, mErr := json.Marshal(&result); mErr != nil {
+			err = fmt.Errorf("marshalling result: %w", mErr)
 		} else {
 			resp = newResponse(id, data)
+		}
+
+		if err != nil {
+			return err
 		}
 
 		replied = true
