@@ -30,8 +30,17 @@ type Conn interface {
 	// connection is closed, or any item fails to marshal.
 	Batch(ctx context.Context, items ...BatchItem) ([]Response, error)
 
+	// Shutdown gracefully closes the connection. It rejects new requests with
+	// [ShuttingDown], waits for running handlers and pending outbound calls to
+	// finish and for replies to be written, then closes the stream.
+	// If ctx expires first, it returns ctx.Err() and leaves the connection open but
+	// still rejecting requests; use [Conn.Close] to force it closed.
+	// If the connection closes first, it returns the terminal error.
+	// Calling it from a handler blocks until ctx expires, as it waits for that handler.
+	Shutdown(ctx context.Context) error
+
 	// Close shuts down the connection and returns the error from closing the stream.
-	// It does not wait for handlers to return; use [Conn.Done] for that.
+	// It does not wait for handlers to return; use [Conn.Shutdown] or [Conn.Done] for that.
 	// Safe to call multiple times, including from a handler. ctx is unused.
 	Close(ctx context.Context) error
 
@@ -79,6 +88,8 @@ type conn struct {
 	logger  Logger
 
 	outgoing chan any
+	flush    chan struct{}
+	drained  chan struct{}
 	closing  chan struct{}
 	done     chan struct{}
 
@@ -92,7 +103,12 @@ type conn struct {
 
 	closed bool
 
-	// mu protects access to inflight and closed.
+	// active counts running handlers and outbound calls.
+	active      int
+	draining    bool
+	drainedOnce sync.Once
+
+	// mu protects access to inflight, closed, active and draining.
 	mu sync.Mutex
 }
 
@@ -122,6 +138,8 @@ func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 		handler:        o.handler,
 		logger:         o.logger,
 		outgoing:       make(chan any),
+		flush:          make(chan struct{}),
+		drained:        make(chan struct{}),
 		closing:        make(chan struct{}),
 		done:           make(chan struct{}),
 		shutdownOnce:   sync.Once{},
@@ -130,6 +148,9 @@ func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 		wg:             sync.WaitGroup{},
 		inflight:       make(map[string]chan *response),
 		closed:         false,
+		active:         0,
+		draining:       false,
+		drainedOnce:    sync.Once{},
 		mu:             sync.Mutex{},
 	}
 
@@ -140,6 +161,9 @@ func NewConn(ctx context.Context, stream Stream, opts ...Option) Conn {
 
 // Call sends a request and waits for a response. Pass nil for params to omit the field.
 func (c *conn) Call(ctx context.Context, method string, params any) (Response, error) {
+	c.addActive(1)
+	defer c.addActive(-1)
+
 	id := uuid.NewString()
 
 	req, err := newRequest(id, method, params)
@@ -175,6 +199,9 @@ func (c *conn) Call(ctx context.Context, method string, params any) (Response, e
 
 // Batch sends multiple request items as a single batch and waits for a response, if applicable.
 func (c *conn) Batch(ctx context.Context, items ...BatchItem) ([]Response, error) {
+	c.addActive(1)
+	defer c.addActive(-1)
+
 	if len(items) == 0 {
 		return nil, errors.New("batch is empty")
 	}
@@ -214,6 +241,9 @@ func (c *conn) Batch(ctx context.Context, items ...BatchItem) ([]Response, error
 
 // Notify sends a notification. Pass nil for params to omit the field.
 func (c *conn) Notify(ctx context.Context, method string, params any) error {
+	c.addActive(1)
+	defer c.addActive(-1)
+
 	select {
 	case <-c.closing:
 		return c.termErr
@@ -235,6 +265,39 @@ func (c *conn) Notify(ctx context.Context, method string, params any) error {
 
 		return nil
 	}
+}
+
+// Shutdown closes the connection once handlers and outbound calls have finished.
+func (c *conn) Shutdown(ctx context.Context) error {
+	select {
+	case <-c.closing:
+		return c.termErr
+	default:
+	}
+
+	c.mu.Lock()
+	c.draining = true
+	c.mu.Unlock()
+	c.addActive(0)
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err() //nolint:wrapcheck
+	case <-c.closing:
+		return c.termErr
+	case <-c.drained:
+	}
+
+	// The writer only receives once earlier messages have been written.
+	select {
+	case <-ctx.Done():
+		return ctx.Err() //nolint:wrapcheck
+	case <-c.closing:
+		return c.termErr
+	case c.flush <- struct{}{}:
+	}
+
+	return c.Close(ctx)
 }
 
 // Close shuts down the connection without waiting for handlers to return.
@@ -259,6 +322,36 @@ func (c *conn) Err() error {
 	default:
 		return nil
 	}
+}
+
+// addActive adjusts the active count, signalling drained if it is zero while draining.
+func (c *conn) addActive(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.active += n
+	if c.draining && c.active == 0 {
+		c.drainedOnce.Do(func() { close(c.drained) })
+	}
+}
+
+// acquireHandler returns the handler for a message of n requests and a release
+// func to call n+1 times: once per handler, and once when the replies are sent.
+func (c *conn) acquireHandler(n int) (Handler, func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.draining {
+		return HandlerFunc(rejectShuttingDown), func() {}
+	}
+
+	c.active += n + 1
+
+	return c.handler, func() { c.addActive(-1) }
+}
+
+func rejectShuttingDown(ctx context.Context, _ Request, reply Replier, _ Conn) error {
+	return reply(ctx, NewError(ShuttingDown, "shutting down", nil))
 }
 
 // log emits a Debug log entry if a logger is configured.
@@ -540,6 +633,7 @@ func (c *conn) write(ctx context.Context, errChan chan<- error) {
 			errChan <- ctx.Err()
 
 			return
+		case <-c.flush:
 		case msg := <-c.outgoing:
 			if err := c.stream.Write(msg); err != nil {
 				errChan <- fmt.Errorf("stream write: %w", err)
@@ -558,6 +652,9 @@ func (c *conn) write(ctx context.Context, errChan chan<- error) {
 func (c *conn) handleRequests(ctx context.Context, requests []*request, invalid []any, isBatch bool) {
 	defer c.wg.Done()
 
+	handler, release := c.acquireHandler(len(requests))
+	defer release()
+
 	// Count how many requests will produce a response (non-notifications have a non-nil id).
 	expectedResponses := 0
 
@@ -570,7 +667,11 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, invalid 
 	sink := make(chan any, expectedResponses)
 
 	for _, req := range requests {
-		c.wg.Go(func() { c.serveRequest(ctx, req, sink) })
+		c.wg.Go(func() {
+			defer release()
+
+			c.serveRequest(ctx, handler, req, sink)
+		})
 	}
 
 	out := c.collectReplies(ctx, expectedResponses, sink)
@@ -596,13 +697,13 @@ func (c *conn) handleRequests(ctx context.Context, requests []*request, invalid 
 	}
 }
 
-// serveRequest invokes the handler for req, ensuring that a reply is sent to sink.
-func (c *conn) serveRequest(ctx context.Context, req *request, sink chan<- any) {
+// serveRequest invokes handler for req, ensuring that a reply is sent to sink.
+func (c *conn) serveRequest(ctx context.Context, handler Handler, req *request, sink chan<- any) {
 	c.log(ctx, "request received", "method", req.Method(), "id", req.ID())
 
 	reply := c.replier(req.ID(), sink)
 
-	err := c.handler.ServeRPC(ctx, req, reply, c)
+	err := handler.ServeRPC(ctx, req, reply, c)
 	if closeErr := new(ShouldCloseError); errors.As(err, &closeErr) {
 		c.shutdown(fmt.Errorf("handler error: %w", err))
 

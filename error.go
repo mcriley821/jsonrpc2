@@ -47,6 +47,9 @@ const (
 
 	// InternalError is returned for server-side processing errors.
 	InternalError ErrorCode = -32603
+
+	// ShuttingDown is returned for requests received during [Conn.Shutdown].
+	ShuttingDown ErrorCode = -32000
 )
 
 // Error represents a request error with code, message, and optional data.
