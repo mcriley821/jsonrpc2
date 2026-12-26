@@ -63,16 +63,54 @@ func TestConnHandlerMessageErrors(t *testing.T) {
 		t.Parallel()
 		subtest([]byte("not json"), "stream read")
 	})
+}
 
-	t.Run("not jsonrpc 2.0", func(t *testing.T) {
-		t.Parallel()
-		subtest([]byte("{}"), "unsupported jsonrpc")
-	})
+func TestConnHandler_InvalidRequest(t *testing.T) {
+	t.Parallel()
 
-	t.Run("invalid message", func(t *testing.T) {
-		t.Parallel()
-		subtest([]byte(`{"jsonrpc":"2.0","method":12,"params":"test"}`), "message unmarshal")
-	})
+	tests := map[string]struct{ msg, id string }{
+		"not an object":   {`"test"`, `null`},
+		"empty object":    {`{}`, `null`},
+		"not jsonrpc 2.0": {`{"jsonrpc":"1.0","id":"1","method":"test"}`, `"1"`},
+		"missing method":  {`{"jsonrpc":"2.0","params":[]}`, `null`},
+		"method type":     {`{"jsonrpc":"2.0","method":12,"params":"test"}`, `null`},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			conn, p := getTestConn(t, assertNotCalledHandler(t))
+
+			_, err := p.Write([]byte(tc.msg + "\n"))
+			require.NoError(t, err)
+
+			var raw json.RawMessage
+			require.NoError(t, json.NewDecoder(p).Decode(&raw))
+			assert.Equal(t,
+				`{"jsonrpc":"2.0","id":`+tc.id+`,"error":{"code":-32600,"message":"Invalid Request"}}`,
+				string(raw))
+			require.NoError(t, conn.Err())
+		})
+	}
+}
+
+func TestConnHandler_HugeNumericID(t *testing.T) {
+	t.Parallel()
+
+	_, p := getTestConn(t, jsonrpc2.HandlerFunc(
+		func(ctx context.Context, _ jsonrpc2.Request, reply jsonrpc2.Replier, _ jsonrpc2.Conn) error {
+			return reply(ctx, nil)
+		},
+	))
+
+	_, err := p.Write([]byte(`{"jsonrpc":"2.0","id":1e400,"method":"test"}`))
+	require.NoError(t, err)
+
+	var raw json.RawMessage
+	require.NoError(t, json.NewDecoder(p).Decode(&raw))
+	//nolint:testifylint // JSONEq cannot parse 1e400
+	assert.Equal(t, `{"jsonrpc":"2.0","id":1e400,"result":null}`, string(raw))
 }
 
 func TestConnHandler_ErrorCloses(t *testing.T) {
