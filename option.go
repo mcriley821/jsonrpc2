@@ -12,14 +12,16 @@ type Logger interface {
 }
 
 type connOptions struct {
-	handler Handler
-	logger  Logger
+	handler     Handler
+	logger      Logger
+	concurrency int
 }
 
 func defaultConnOptions() connOptions {
 	return connOptions{
-		handler: HandlerFunc(defaultHandler),
-		logger:  nil,
+		handler:     HandlerFunc(defaultHandler),
+		logger:      nil,
+		concurrency: 0,
 	}
 }
 
@@ -46,5 +48,19 @@ func WithHandler(h Handler) Option {
 func WithLogger(l Logger) Option {
 	return func(o *connOptions) {
 		o.logger = l
+	}
+}
+
+// WithConcurrency limits the number of handlers that can run at once.
+// A value <= 0 (the default) means unlimited.
+//
+// Excess requests are held in memory until a running handler returns, and may
+// start out of order, even with a limit of 1. Responses to outbound calls are
+// not limited, so handlers can use [Conn.Call]. However, if the peer sends a
+// request back and waits for its reply before responding to the call, both
+// sides deadlock when no other slot is free.
+func WithConcurrency(n int) Option {
+	return func(o *connOptions) {
+		o.concurrency = n
 	}
 }

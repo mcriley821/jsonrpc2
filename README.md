@@ -36,7 +36,7 @@ go get github.com/mcriley821/jsonrpc2
 | `slog`-compatible logger | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Nullable params | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Notification-only handlers | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Concurrency control | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| Concurrency control | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
 
 > This table is a best-effort snapshot and may contain errors or omissions. Library features change over time — consult each project's documentation for the authoritative API.
 > Contributions are welcome — open an issue to add a library or correct an entry.
